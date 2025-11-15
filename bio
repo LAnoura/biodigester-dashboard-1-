@@ -1,0 +1,98 @@
+# biodigester_dashboard.py
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.graph_objs as go
+
+# --- Page configuration ---
+st.set_page_config(page_title="Biodigester Dashboard 🌱", layout="wide")
+st.title("🌱 Biodigester Performance Dashboard")
+
+# --- Sidebar Controls ---
+st.sidebar.header("Control Parameters")
+T_setpoint = st.sidebar.slider("Temperature Setpoint (°C)", 30.0, 40.0, 35.0, 0.1)
+pH_setpoint = st.sidebar.slider("pH Setpoint", 5.5, 7.5, 6.8, 0.05)
+substrate_mult = st.sidebar.slider("Substrate Multiplier", 0.5, 2.0, 1.0, 0.05)
+
+# --- Simulation Parameters ---
+time_steps = 50
+dt = 1
+Kp_T = 0.5
+Kp_pH = 0.3
+
+# --- Simulation Functions ---
+def control_temperature(T_current, T_set):
+    return T_current + Kp_T * (T_set - T_current) * 0.1
+
+def control_pH(pH_current, pH_set):
+    return pH_current + Kp_pH * (pH_set - pH_current) * 0.05
+
+def gas_flow(T, pH, substrate):
+    T_factor = max(0, 1 - abs(T - 35)/10)
+    pH_factor = max(0, 1 - abs(pH - 6.8)/2)
+    return 0.2 + substrate * T_factor * pH_factor
+
+def AI_stability(T, pH, gas):
+    T_score = max(0, 1 - abs(T - 35)/10)
+    pH_score = max(0, 1 - abs(pH - 6.8)/2)
+    gas_score = min(1, gas/1.5)
+    return 0.5*T_score + 0.3*pH_score + 0.2*gas_score
+
+# --- Run simulation ---
+time_array = np.arange(0, time_steps, dt)
+T_array = np.zeros(time_steps)
+pH_array = np.zeros(time_steps)
+gas_array = np.zeros(time_steps)
+AI_array = np.zeros(time_steps)
+substrate_array = np.zeros(time_steps)
+
+# Initial values
+T_array[0] = 32.0
+pH_array[0] = 7.2
+gas_array[0] = 0.0
+AI_array[0] = 0.8
+substrate_array[0] = substrate_mult
+
+for t in range(1, time_steps):
+    T_array[t] = control_temperature(T_array[t-1], T_setpoint)
+    pH_array[t] = control_pH(pH_array[t-1], pH_setpoint)
+    substrate_array[t] = substrate_mult * (1 + 0.1*np.sin(0.2*t))
+    gas_array[t] = gas_flow(T_array[t], pH_array[t], substrate_array[t])
+    AI_array[t] = AI_stability(T_array[t], pH_array[t], gas_array[t])
+
+df = pd.DataFrame({
+    'Time': time_array,
+    'Temperature (°C)': T_array,
+    'pH': pH_array,
+    'Gas Flow (m3/h)': gas_array,
+    'AI Stability': AI_array,
+    'Substrate': substrate_array
+})
+
+# --- Display KPIs ---
+st.subheader("Key Metrics")
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Final Temperature (°C)", f"{T_array[-1]:.2f}")
+col2.metric("Final pH", f"{pH_array[-1]:.2f}")
+col3.metric("Final Gas Flow (m3/h)", f"{gas_array[-1]:.2f}")
+col4.metric("Final AI Stability", f"{AI_array[-1]:.2f}")
+
+# --- Plotly Graphs ---
+st.subheader("Biodigester Metrics Over Time")
+fig = go.Figure()
+fig.add_trace(go.Scatter(x=df['Time'], y=df['Temperature (°C)'], mode='lines+markers', name='Temperature (°C)', line=dict(color='orange')))
+fig.add_trace(go.Scatter(x=df['Time'], y=df['pH'], mode='lines+markers', name='pH', line=dict(color='green')))
+fig.add_trace(go.Scatter(x=df['Time'], y=df['Gas Flow (m3/h)'], mode='lines+markers', name='Gas Flow (m3/h)', line=dict(color='red')))
+fig.add_trace(go.Scatter(x=df['Time'], y=df['AI Stability'], mode='lines+markers', name='AI Stability', line=dict(color='blue')))
+fig.update_layout(template='plotly_white', xaxis_title="Time (hours)", yaxis_title="Values")
+st.plotly_chart(fig, use_container_width=True)
+
+# --- Alerts ---
+if df['AI Stability'].min() < 0.7:
+    st.warning(f"⚠️ AI Stability dropped below 0.7 (min: {df['AI Stability'].min():.2f})")
+
+# --- Download CSV ---
+st.subheader("Download Simulation Data")
+csv = df.to_csv(index=False)
+st.download_button("Download CSV", data=csv, file_name="biodigester_simulation.csv")
